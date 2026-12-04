@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>台股買賣損益即時儀表板</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts: Inter 與 Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 引入 FontAwesome 圖示 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    },
+                    colors: {
+                        // 台股習慣：紅漲綠跌
+                        twRed: {
+                            50: '#fef2f2',
+                            100: '#fee2e2',
+                            500: '#ef4444',
+                            600: '#dc2626',
+                            900: '#7f1d1d',
+                        },
+                        twGreen: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            500: '#22c55e',
+                            600: '#16a34a',
+                            900: '#14532d',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 自訂滑桿樣式，提升手機觸控體驗 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]:focus {
+            outline: none;
+        }
+        /* 滑桿軌道 */
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #e2e8f0;
+            border-radius: 999px;
+        }
+        /* 滑桿圓鈕 (加大方便手機拖拉) */
+        input[type=range]::-webkit-slider-thumb {
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #3b82f6;
+            border: 3px solid #ffffff;
+            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.4);
+            cursor: pointer;
+            -webkit-appearance: none;
+            margin-top: -8px;
+            transition: transform 0.1s ease;
+        }
+        input[type=range]::-webkit-slider-thumb:active {
+            transform: scale(1.15);
+            background: #2563eb;
+        }
+        
+        /* 賣出滑桿特別色 */
+        .sell-slider::-webkit-slider-thumb {
+            background: #f59e0b;
+            box-shadow: 0 2px 6px rgba(245, 158, 11, 0.4);
+        }
+        .sell-slider::-webkit-slider-thumb:active {
+            background: #d97706;
+        }
+
+        /* 隱藏數字輸入框的上下箭頭 */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+
+        /* 平滑過渡效果 */
+        .transition-colors-bg {
+            transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased min-h-screen pb-10 selection:bg-blue-200">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-white/80 backdrop-blur-md sticky top-0 z-30 border-b border-slate-200/80 px-4 py-3">
+        <div class="max-w-md mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-sm">
+                    <i class="fa-solid fa-chart-line text-sm"></i>
+                </div>
+                <h1 class="font-bold text-lg tracking-tight text-slate-900">台股損益試算儀</h1>
+            </div>
+            <!-- 交易類型切換 (一般 / 當沖) -->
+            <div class="flex bg-slate-100 p-1 rounded-xl border border-slate-200/60">
+                <button id="btn-normal" class="px-3 py-1 text-xs font-semibold rounded-lg bg-white text-slate-800 shadow-sm transition-all" onclick="setTradeType('normal')">一般</button>
+                <button id="btn-daytrade" class="px-3 py-1 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-700 transition-all" onclick="setTradeType('daytrade')">當沖減半</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主內容區 (針對手機寬度最佳化 max-w-md) -->
+    <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
+
+        <!-- 1. 核心損益儀表板卡片 (即時變色：紅賺綠賠) -->
+        <section id="dashboard-card" class="rounded-3xl p-5 text-white shadow-lg transition-colors-bg bg-gradient-to-br from-slate-700 to-slate-800 relative overflow-hidden">
+            <!-- 背景裝飾圓圈 -->
+            <div class="absolute -right-6 -top-6 w-32 h-32 rounded-full bg-white/10 blur-xl pointer-events-none"></div>
+            <div class="absolute -left-6 -bottom-10 w-28 h-28 rounded-full bg-black/10 blur-xl pointer-events-none"></div>
+
+            <div class="relative z-10">
+                <div class="flex justify-between items-center mb-1">
+                    <span class="text-xs font-medium uppercase tracking-wider opacity-85">預估淨損益 (已扣稅費)</span>
+                    <span id="roi-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 backdrop-blur-sm">
+                        0.00%
+                    </span>
+                </div>
+                
+                <!-- 淨損益大字 -->
+                <div class="flex items-baseline space-x-1 my-1">
+                    <span class="text-xl font-semibold opacity-90">$</span>
+                    <span id="net-profit" class="text-4xl font-extrabold tracking-tight">0</span>
+                </div>
+
+                <!-- 損益兩平與總成本提示 -->
+                <div class="mt-4 pt-3 border-t border-white/20 grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                        <span class="opacity-75 block">買進總成本</span>
+                        <span id="total-buy-cost" class="font-bold text-sm">$0</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="opacity-75 block">損益兩平賣出價</span>
+                        <span id="breakeven-price" class="font-bold text-sm bg-black/20 px-2 py-0.5 rounded-md inline-block mt-0.5">0.00</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. 價格設定區塊 (買進 & 賣出) -->
+        <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/60 space-y-5">
+            
+            <!-- 買進價格 -->
+            <div>
+                <div class="flex justify-between items-center mb-2">
+                    <label for="buy-price-input" class="text-sm font-bold text-slate-700 flex items-center">
+                        <span class="w-2.5 h-2.5 rounded-full bg-blue-500 mr-2"></span>買進價格
+                    </label>
+                    <div class="flex items-center space-x-1 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
+                        <button onclick="adjustValue('buy-price', -1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 shadow-sm active:scale-95 flex items-center justify-center font-bold">-</button>
+                        <input type="number" id="buy-price-input" value="100" step="0.5" min="0.01" class="w-20 text-right font-bold text-lg text-slate-800 bg-transparent focus:outline-none">
+                        <button onclick="adjustValue('buy-price', 1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 shadow-sm active:scale-95 flex items-center justify-center font-bold">+</button>
+                    </div>
+                </div>
+                <!-- 買進滑桿 -->
+                <input type="range" id="buy-price-slider" min="1" max="500" step="0.5" value="100">
+                <div class="flex justify-between text-[10px] text-slate-400 mt-1 px-1">
+                    <span>1</span>
+                    <span>滑動快速調整 (支援高價手動輸入)</span>
+                    <span>500+</span>
+                </div>
+            </div>
+
+            <hr class="border-slate-100">
+
+            <!-- 預計賣出價格 -->
+            <div>
+                <div class="flex justify-between items-center mb-2">
+                    <label for="sell-price-input" class="text-sm font-bold text-slate-700 flex items-center">
+                        <span class="w-2.5 h-2.5 rounded-full bg-amber-500 mr-2"></span>預計賣出價格
+                    </label>
+                    <div class="flex items-center space-x-1 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1 focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-100 transition-all">
+                        <button onclick="adjustValue('sell-price', -1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 shadow-sm active:scale-95 flex items-center justify-center font-bold">-</button>
+                        <input type="number" id="sell-price-input" value="105" step="0.5" min="0.01" class="w-20 text-right font-bold text-lg text-slate-800 bg-transparent focus:outline-none">
+                        <button onclick="adjustValue('sell-price', 1)" class="w-7 h-7 rounded-lg bg-white text-slate-600 shadow-sm active:scale-95 flex items-center justify-center font-bold">+</button>
+                    </div>
+                </div>
+                <!-- 賣出滑桿 -->
+                <input type="range" id="sell-price-slider" class="sell-slider" min="1" max="500" step="0.5" value="105">
+                
+                <!-- 快速漲跌幅按鈕 (一鍵模擬漲停/跌停/+5%/+10%) -->
+                <div class="grid grid-cols-4 gap-1.5 mt-3">
+                    <button onclick="setSellByPercent(-0.10)" class="py-1.5 rounded-xl bg-twGreen-50 text-twGreen-600 text-xs font-bold hover:bg-twGreen-100 active:scale-95 transition-all">-10% 跌停</button>
+                    <button onclick="setSellByPercent(-0.05)" class="py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 active:scale-95 transition-all">-5%</button>
+                    <button onclick="setSellByPercent(0.05)" class="py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 active:scale-95 transition-all">+5%</button>
+                    <button onclick="setSellByPercent(0.10)" class="py-1.5 rounded-xl bg-twRed-50 text-twRed-600 text-xs font-bold hover:bg-twRed-100 active:scale-95 transition-all">+10% 漲停</button>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- 3. 股數與模式設定 (整張 / 零股) -->
+        <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/60 space-y-4">
+            <div class="flex justify-between items-center">
+                <span class="text-sm font-bold text-slate-700">交易單位與數量</span>
+                <!-- 整張/零股切換膠囊 -->
+                <div class="flex bg-slate-100 p-1 rounded-xl">
+                    <button id="mode-lot" onclick="setShareMode('lot')" class="px-3 py-1 text-xs font-bold rounded-lg bg-blue-600 text-white shadow-sm transition-all">整張 (1000股)</button>
+                    <button id="mode-odd" onclick="setShareMode('odd')" class="px-3 py-1 text-xs font-bold rounded-lg text-slate-500 hover:text-slate-800 transition-all">零股 (1股)</button>
+                </div>
+            </div>
+
+            <!-- 數量控制 -->
+            <div class="flex items-center justify-between bg-slate-50 p-3 rounded-2xl border border-slate-200/70">
+                <div>
+                    <span id="unit-label" class="text-xs font-semibold text-slate-500 block">購買張數</span>
+                    <span id="total-shares-display" class="text-xs font-bold text-blue-600">總計 1,000 股</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <button onclick="adjustQuantity(-1)" class="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold shadow-sm active:scale-95">-</button>
+                    <input type="number" id="quantity-input" value="1" min="1" step="1" class="w-20 text-center font-extrabold text-xl text-slate-800 bg-transparent focus:outline-none">
+                    <button onclick="adjustQuantity(1)" class="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold shadow-sm active:scale-95">+</button>
+                </div>
+            </div>
+
+            <!-- 數量滑桿 -->
+            <input type="range" id="quantity-slider" min="1" max="50" step="1" value="1">
+            
+            <!-- 零股快速按鈕 (僅在零股模式顯示) -->
+            <div id="odd-quick-btns" class="hidden grid-cols-5 gap-1.5 pt-1">
+                <button onclick="setQuantity(10)" class="py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-600 active:bg-slate-200">10股</button>
+                <button onclick="setQuantity(50)" class="py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-600 active:bg-slate-200">50股</button>
+                <button onclick="setQuantity(100)" class="py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-600 active:bg-slate-200">100股</button>
+                <button onclick="setQuantity(500)" class="py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-600 active:bg-slate-200">500股</button>
+                <button onclick="setQuantity(999)" class="py-1 rounded-lg bg-slate-100 text-xs font-semibold text-slate-600 active:bg-slate-200">999股</button>
+            </div>
+        </section>
+
+        <!-- 4. 券商手續費折數與低消設定 -->
+        <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/60 space-y-4">
+            <div class="flex justify-between items-center">
+                <label for="discount-input" class="text-sm font-bold text-slate-700">券商手續費折數</label>
+                <div class="flex items-center space-x-1">
+                    <input type="number" id="discount-input" value="6" step="0.1" min="0.1" max="10" class="w-16 text-right font-extrabold text-lg text-blue-600 bg-blue-50/70 rounded-xl px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                    <span class="text-sm font-bold text-slate-600">折</span>
+                </div>
+            </div>
+
+            <!-- 折數滑桿 (1折 ~ 10折) -->
+            <input type="range" id="discount-slider" min="1" max="10" step="0.1" value="6">
+
+            <!-- 常見券商折數快捷鍵 -->
+            <div class="grid grid-cols-5 gap-1.5">
+                <button onclick="setDiscount(10)" class="py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600 hover:bg-slate-200 active:scale-95">無折(10)</button>
+                <button onclick="setDiscount(6)" class="py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600 hover:bg-slate-200 active:scale-95">6折</button>
+                <button onclick="setDiscount(5)" class="py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600 hover:bg-slate-200 active:scale-95">5折</button>
+                <button onclick="setDiscount(2.8)" class="py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600 hover:bg-slate-200 active:scale-95">2.8折</button>
+                <button onclick="setDiscount(1.8)" class="py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600 hover:bg-slate-200 active:scale-95">1.8折</button>
+            </div>
+
+            <!-- 最低手續費設定 (零股常見 1 元，整張常見 20 元) -->
+            <div class="pt-2 border-t border-slate-100 flex justify-between items-center text-xs">
+                <span class="text-slate-500 font-medium">單筆最低手續費門檻</span>
+                <div class="flex bg-slate-100 p-0.5 rounded-lg">
+                    <button id="min-fee-20" onclick="setMinFee(20)" class="px-2.5 py-1 rounded-md font-semibold bg-white text-slate-800 shadow-sm transition-all">20元</button>
+                    <button id="min-fee-1" onclick="setMinFee(1)" class="px-2.5 py-1 rounded-md font-semibold text-slate-500 transition-all">1元 (零股優惠)</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. 交易稅費明細表 -->
+        <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/60">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">費用與價差明細</h2>
+            <div class="space-y-2.5 text-sm">
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-600">買進成交金額</span>
+                    <span id="detail-buy-amount" class="font-semibold text-slate-800">$100,000</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-slate-600">賣出成交金額</span>
+                    <span id="detail-sell-amount" class="font-semibold text-slate-800">$105,000</span>
+                </div>
+                <div class="flex justify-between items-center text-slate-500 text-xs">
+                    <span>買進手續費 (0.1425% × 折數)</span>
+                    <span id="detail-buy-fee">-$86</span>
+                </div>
+                <div class="flex justify-between items-center text-slate-500 text-xs">
+                    <span>賣出手續費 (0.1425% × 折數)</span>
+                    <span id="detail-sell-fee">-$90</span>
+                </div>
+                <div class="flex justify-between items-center text-slate-500 text-xs">
+                    <span id="tax-label">證交稅 (0.3%)</span>
+                    <span id="detail-tax">-$315</span>
+                </div>
+                <div class="pt-2.5 border-t border-slate-100 flex justify-between items-center font-bold">
+                    <span class="text-slate-700">總交易成本 (稅+費)</span>
+                    <span id="detail-total-fees" class="text-slate-900">$491</span>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        // --- 狀態管理 ---
+        const state = {
+            buyPrice: 100,
+            sellPrice: 105,
+            shareMode: 'lot', // 'lot' (整張) 或 'odd' (零股)
+            quantity: 1,      // 張數或股數
+            discount: 6,      // 折數 (1 ~ 10)
+            minFee: 20,       // 最低手續費 (20 或 1)
+            tradeType: 'normal' // 'normal' (一般 0.3%) 或 'daytrade' (當沖 0.15%)
+        };
+
+        // --- DOM 元素綁定 ---
+        const els = {
+            buyInput: document.getElementById('buy-price-input'),
+            buySlider: document.getElementById('buy-price-slider'),
+            sellInput: document.getElementById('sell-price-input'),
+            sellSlider: document.getElementById('sell-price-slider'),
+            qtyInput: document.getElementById('quantity-input'),
+            qtySlider: document.getElementById('quantity-slider'),
+            discountInput: document.getElementById('discount-input'),
+            discountSlider: document.getElementById('discount-slider'),
+            
+            // 顯示區域
+            dashboardCard: document.getElementById('dashboard-card'),
+            netProfit: document.getElementById('net-profit'),
+            roiBadge: document.getElementById('roi-badge'),
+            totalBuyCost: document.getElementById('total-buy-cost'),
+            breakevenPrice: document.getElementById('breakeven-price'),
+            
+            // 模式與單位標籤
+            unitLabel: document.getElementById('unit-label'),
+            totalSharesDisplay: document.getElementById('total-shares-display'),
+            oddQuickBtns: document.getElementById('odd-quick-btns'),
+            
+            // 明細區域
+            detailBuyAmount: document.getElementById('detail-buy-amount'),
+            detailSellAmount: document.getElementById('detail-sell-amount'),
+            detailBuyFee: document.getElementById('detail-buy-fee'),
+            detailSellFee: document.getElementById('detail-sell-fee'),
+            taxLabel: document.getElementById('tax-label'),
+            detailTax: document.getElementById('detail-tax'),
+            detailTotalFees: document.getElementById('detail-total-fees')
+        };
+
+        // --- 核心計算引擎 (即時連動) ---
+        function calculate() {
+            const FEE_RATE = 0.001425; // 法定手續費率 0.1425%
+            const TAX_RATE = state.tradeType === 'daytrade' ? 0.0015 : 0.003; // 證交稅率
+            const discountMultiplier = state.discount / 10;
+            
+            // 計算實際總股數
+            const totalShares = state.shareMode === 'lot' ? state.quantity * 1000 : state.quantity;
+            els.totalSharesDisplay.textContent = `總計 ${totalShares.toLocaleString()} 股`;
+
+            // 1. 買進金額與手續費 (無條件捨去至整數，並套用低消)
+            const buyAmount = Math.round(state.buyPrice * totalShares);
+            let rawBuyFee = Math.floor(buyAmount * FEE_RATE * discountMultiplier);
+            const buyFee = buyAmount > 0 ? Math.max(state.minFee, rawBuyFee) : 0;
+            const totalBuyOutlay = buyAmount + buyFee;
+
+            // 2. 賣出金額與手續費
+            const sellAmount = Math.round(state.sellPrice * totalShares);
+            let rawSellFee = Math.floor(sellAmount * FEE_RATE * discountMultiplier);
+            const sellFee = sellAmount > 0 ? Math.max(state.minFee, rawSellFee) : 0;
+
+            // 3. 證交稅 (無條件捨去至整數)
+            const tax = Math.floor(sellAmount * TAX_RATE);
+
+            // 4. 總交易費用與淨損益
+            const totalFees = buyFee + sellFee + tax;
+            const netProfit = sellAmount - buyAmount - totalFees;
+            
+            // 5. 報酬率 (%)
+            const roi = totalBuyOutlay > 0 ? (netProfit / totalBuyOutlay) * 100 : 0;
+
+            // 6. 損益兩平賣出價估算
+            // 公式：(買進總成本 + 預估賣出手續費與稅) / 總股數
+            let breakeven = 0;
+            if (totalShares > 0 && state.buyPrice > 0) {
+                const divisor = 1 - (FEE_RATE * discountMultiplier) - TAX_RATE;
+                breakeven = (totalBuyOutlay / totalShares) / divisor;
+                // 若觸發低消，精準修正兩平價
+                if (breakeven * totalShares * FEE_RATE * discountMultiplier < state.minFee) {
+                    breakeven = (totalBuyOutlay + state.minFee) / (totalShares * (1 - TAX_RATE));
+                }
+            }
+
+            // --- 更新畫面 UI ---
+            updateUI({
+                buyAmount,
+                sellAmount,
+                buyFee,
+                sellFee,
+                tax,
+                totalFees,
+                totalBuyOutlay,
+                netProfit,
+                roi,
+                breakeven
+            });
+        }
+
+        // --- 畫面渲染與動態視覺回饋 ---
+        function updateUI(data) {
+            // 格式化數字
+            const sign = data.netProfit > 0 ? '+' : '';
+            els.netProfit.textContent = `${sign}${data.netProfit.toLocaleString()}`;
+            els.roiBadge.textContent = `${sign}${data.roi.toFixed(2)}%`;
+            els.totalBuyCost.textContent = `$${data.totalBuyOutlay.toLocaleString()}`;
+            els.breakevenPrice.textContent = data.breakeven.toFixed(2);
+
+            // 儀表板卡片背景隨賺賠變色 (台股：紅賺、綠賠、灰平)
+            els.dashboardCard.classList.remove(
+                'from-twRed-500', 'to-twRed-600', 'shadow-red-200',
+                'from-twGreen-500', 'to-twGreen-600', 'shadow-green-200',
+                'from-slate-700', 'to-slate-800'
+            );
+
+            if (data.netProfit > 0) {
+                els.dashboardCard.classList.add('from-twRed-500', 'to-twRed-600', 'shadow-red-200');
+            } else if (data.netProfit < 0) {
+                els.dashboardCard.classList.add('from-twGreen-500', 'to-twGreen-600', 'shadow-green-200');
+            } else {
+                els.dashboardCard.classList.add('from-slate-700', 'to-slate-800');
+            }
+
+            // 更新明細表
+            els.detailBuyAmount.textContent = `$${data.buyAmount.toLocaleString()}`;
+            els.detailSellAmount.textContent = `$${data.sellAmount.toLocaleString()}`;
+            els.detailBuyFee.textContent = `-$${data.buyFee.toLocaleString()}`;
+            els.detailSellFee.textContent = `-$${data.sellFee.toLocaleString()}`;
+            els.taxLabel.textContent = state.tradeType === 'daytrade' ? '證交稅 (當沖 0.15%)' : '證交稅 (一般 0.3%)';
+            els.detailTax.textContent = `-$${data.tax.toLocaleString()}`;
+            els.detailTotalFees.textContent = `$${data.totalFees.toLocaleString()}`;
+        }
+
+        // --- 互動控制函式 ---
+
+        // 切換整張 / 零股
+        function setShareMode(mode) {
+            state.shareMode = mode;
+            const btnLot = document.getElementById('mode-lot');
+            const btnOdd = document.getElementById('mode-odd');
+
+            if (mode === 'lot') {
+                btnLot.className = 'px-3 py-1 text-xs font-bold rounded-lg bg-blue-600 text-white shadow-sm transition-all';
+                btnOdd.className = 'px-3 py-1 text-xs font-bold rounded-lg text-slate-500 hover:text-slate-800 transition-all';
+                els.unitLabel.textContent = '購買張數';
+                els.oddQuickBtns.classList.add('hidden');
+                els.oddQuickBtns.classList.remove('grid');
+                
+                // 調整滑桿範圍與預設值
+                els.qtySlider.max = 50;
+                if (state.quantity > 50) state.quantity = 1;
+                setMinFee(20); // 整張預設20元低消
+            } else {
+                btnOdd.className = 'px-3 py-1 text-xs font-bold rounded-lg bg-blue-600 text-white shadow-sm transition-all';
+                btnLot.className = 'px-3 py-1 text-xs font-bold rounded-lg text-slate-500 hover:text-slate-800 transition-all';
+                els.unitLabel.textContent = '購買零股數';
+                els.oddQuickBtns.classList.remove('hidden');
+                els.oddQuickBtns.classList.add('grid');
+                
+                // 調整滑桿範圍適合零股 (1 ~ 999)
+                els.qtySlider.max = 999;
+                if (state.quantity === 1) state.quantity = 100; // 切換到零股時預設100股較有感
+                setMinFee(1); // 零股自動切換為1元低消更貼心
+            }
+
+            els.qtyInput.value = state.quantity;
+            els.qtySlider.value = Math.min(state.quantity, els.qtySlider.max);
+            calculate();
+        }
+
+        // 切換一般 / 當沖
+        function setTradeType(type) {
+            state.tradeType = type;
+            const btnNormal = document.getElementById('btn-normal');
+            const btnDay = document.getElementById('btn-daytrade');
+
+            if (type === 'normal') {
+                btnNormal.className = 'px-3 py-1 text-xs font-semibold rounded-lg bg-white text-slate-800 shadow-sm transition-all';
+                btnDay.className = 'px-3 py-1 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-700 transition-all';
+            } else {
+                btnDay.className = 'px-3 py-1 text-xs font-semibold rounded-lg bg-amber-500 text-white shadow-sm transition-all';
+                btnNormal.className = 'px-3 py-1 text-xs font-semibold rounded-lg text-slate-500 hover:text-slate-700 transition-all';
+            }
+            calculate();
+        }
+
+        // 切換最低手續費
+        function setMinFee(fee) {
+            state.minFee = fee;
+            const btn20 = document.getElementById('min-fee-20');
+            const btn1 = document.getElementById('min-fee-1');
+
+            if (fee === 20) {
+                btn20.className = 'px-2.5 py-1 rounded-md font-semibold bg-white text-slate-800 shadow-sm transition-all';
+                btn1.className = 'px-2.5 py-1 rounded-md font-semibold text-slate-500 transition-all';
+            } else {
+                btn1.className = 'px-2.5 py-1 rounded-md font-semibold bg-white text-blue-600 shadow-sm transition-all';
+                btn20.className = 'px-2.5 py-1 rounded-md font-semibold text-slate-500 transition-all';
+            }
+            calculate();
+        }
+
+        // 依台股跳動單位 (Tick) 增減價格
+        function getTickSize(price) {
+            if (price < 10) return 0.01;
+            if (price < 50) return 0.05;
+            if (price < 100) return 0.1;
+            if (price < 500) return 0.5;
+            if (price < 1000) return 1;
+            return 5;
+        }
+
+        function adjustValue(target, direction) {
+            const isBuy = target === 'buy-price';
+            let current = isBuy ? state.buyPrice : state.sellPrice;
+            const tick = getTickSize(current);
+            
+            let next = Number((current + direction * tick).toFixed(2));
+            if (next < 0.01) next = 0.01;
+
+            if (isBuy) {
+                state.buyPrice = next;
+                els.buyInput.value = next;
+                els.buySlider.value = Math.min(next, els.buySlider.max);
+            } else {
+                state.sellPrice = next;
+                els.sellInput.value = next;
+                els.sellSlider.value = Math.min(next, els.sellSlider.max);
+            }
+            calculate();
+        }
+
+        // 依百分比快速設定賣出價 (漲停/跌停)
+        function setSellByPercent(percent) {
+            let targetPrice = state.buyPrice * (1 + percent);
+            // 簡單四捨五入至小數點後兩位
+            targetPrice = Math.max(0.01, Number(targetPrice.toFixed(2)));
+            state.sellPrice = targetPrice;
+            els.sellInput.value = targetPrice;
+            
+            // 若超過滑桿最大值，動態拉高滑桿上限
+            if (targetPrice > Number(els.sellSlider.max)) {
+                els.sellSlider.max = Math.ceil(targetPrice * 1.2);
+            }
+            els.sellSlider.value = targetPrice;
+            calculate();
+        }
+
+        // 增減數量
+        function adjustQuantity(delta) {
+            let next = state.quantity + delta;
+            if (next < 1) next = 1;
+            setQuantity(next);
+        }
+
+        function setQuantity(val) {
+            state.quantity = Math.max(1, Math.floor(val));
+            els.qtyInput.value = state.quantity;
+            els.qtySlider.value = Math.min(state.quantity, els.qtySlider.max);
+            calculate();
+        }
+
+        // 設定折數
+        function setDiscount(val) {
+            state.discount = val;
+            els.discountInput.value = val;
+            els.discountSlider.value = val;
+            calculate();
+        }
+
+        // --- 事件監聽器 (雙向即時綁定) ---
+        
+        // 買進價格：輸入框 -> 滑桿
+        els.buyInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val >= 0) {
+                state.buyPrice = val;
+                if (val > Number(els.buySlider.max)) {
+                    els.buySlider.max = Math.ceil(val * 1.5);
+                }
+                els.buySlider.value = val;
+                calculate();
+            }
+        });
+
+        // 買進價格：滑桿 -> 輸入框
+        els.buySlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            state.buyPrice = val;
+            els.buyInput.value = val;
+            calculate();
+        });
+
+        // 賣出價格：輸入框 -> 滑桿
+        els.sellInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val >= 0) {
+                state.sellPrice = val;
+                if (val > Number(els.sellSlider.max)) {
+                    els.sellSlider.max = Math.ceil(val * 1.5);
+                }
+                els.sellSlider.value = val;
+                calculate();
+            }
+        });
+
+        // 賣出價格：滑桿 -> 輸入框
+        els.sellSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            state.sellPrice = val;
+            els.sellInput.value = val;
+            calculate();
+        });
+
+        // 數量：輸入框 -> 滑桿
+        els.qtyInput.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            if (!isNaN(val) && val >= 1) {
+                state.quantity = val;
+                els.qtySlider.value = Math.min(val, els.qtySlider.max);
+                calculate();
+            }
+        });
+
+        // 數量：滑桿 -> 輸入框
+        els.qtySlider.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            state.quantity = val;
+            els.qtyInput.value = val;
+            calculate();
+        });
+
+        // 折數：輸入框 -> 滑桿
+        els.discountInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val > 0 && val <= 10) {
+                state.discount = val;
+                els.discountSlider.value = val;
+                calculate();
+            }
+        });
+
+        // 折數：滑桿 -> 輸入框
+        els.discountSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            state.discount = val;
+            els.discountInput.value = val;
+            calculate();
+        });
+
+        // 初始化計算
+        window.onload = () => {
+            calculate();
+        };
+    </script>
+</body>
+</html>
